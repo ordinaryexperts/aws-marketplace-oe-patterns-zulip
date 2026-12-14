@@ -29,8 +29,8 @@ from oe_patterns_cdk_common.ses import Ses
 from oe_patterns_cdk_common.util import Util
 from oe_patterns_cdk_common.vpc import Vpc
 
-AMI_ID="ami-05caf90bd9cbd9366" # ordinary-experts-patterns-zulip-2.1.0-20260720-0351 (dev AMI, for taskcat)
-NEXT_RELEASE_PREFIX="v211"
+AMI_ID="ami-08e7b16587cf19ec0" # ordinary-experts-patterns-zulip-2.2.0-20261214-0247 (dev AMI)
+NEXT_RELEASE_PREFIX="v220"
 
 if 'TEMPLATE_VERSION' in os.environ:
     template_version = os.environ['TEMPLATE_VERSION']
