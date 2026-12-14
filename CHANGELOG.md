@@ -1,5 +1,7 @@
 # Unreleased
 
+# 2.2.0
+
 * Upgrade Zulip from 12.1 to 12.7
   * Security: 12.5 fixes arbitrary file read/append/delete on local-disk upload storage, which this pattern uses (GHSA-f7qf-999g-f6h9), and cross-organization file access via resumable uploads (GHSA-6c7c-7xjc-qm48). 12.6 fixes unauthenticated file deletion (GHSA-m6r3-3498-4vwm), Camo proxy bypasses, stale file access after message edits, and OIDC logins accepting unverified emails. 12.7 replaces `orjson` with `meteorjson` for several heap buffer overflow CVEs.
   * Database migrations run at boot via `initialize-database` (`manage.py migrate`) as before.
