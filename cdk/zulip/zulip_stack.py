@@ -211,7 +211,8 @@ class ZulipStack(Stack):
             user_data = f.read()
         # look the Redis endpoint up at boot: the GetAtt can resolve empty if the
         # launch template is created before the cluster has an endpoint
-        assert "# REDIS_ENDPOINT_WAIT\n" in user_data
+        if user_data.count("# REDIS_ENDPOINT_WAIT\n") != 1:
+            raise ValueError("zulip/user_data.sh must contain exactly one '# REDIS_ENDPOINT_WAIT' line")
         user_data = user_data.replace("# REDIS_ENDPOINT_WAIT\n", redis.wait_for_endpoint_user_data())
         asg = Asg(
             self,

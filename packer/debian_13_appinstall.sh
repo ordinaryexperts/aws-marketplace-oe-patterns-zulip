@@ -1,3 +1,4 @@
+#!/bin/bash
 set -euo pipefail
 
 # aws-marketplace-utilities commit (feature/debian-13); a SHA because raw.githubusercontent.com caches branch URLs
@@ -232,27 +233,15 @@ rm -rf /var/log/zulip/*
 # scripts/lib/setup_venv.py), but the production venv is built with uv, so it is
 # not used at runtime. It drags in python3-filelock 3.18.0, which Debian marks
 # vulnerable to CVE-2026-112940 with no trixie fix (fails the AMI scan gate).
-# Zulip's in-place upgrade reinstalls it; that is harmless.
+# Zulip's in-place upgrade reinstalls it; that is harmless. The orphaned deps
+# (python3-distlib/filelock/platformdirs) go in the shared postinstall's autoremove.
+# Fail the build rather than purge anything else that depends on virtualenv.
+UNEXPECTED_PURGE=$(apt-get -s purge virtualenv python3-virtualenv | awk '/^Purg /{print $2}' | grep -vxE 'virtualenv|python3-virtualenv' || true)
+if [ -n "$UNEXPECTED_PURGE" ]; then
+    echo "ERROR: purging virtualenv would also remove: $(echo "$UNEXPECTED_PURGE" | tr "\n" " ")"
+    exit 1
+fi
 apt-get -y purge virtualenv python3-virtualenv
-# Only autoremove if the orphans are just virtualenv's own deps. Otherwise remove
-# just those and leave the rest to the shared postinstall's autoremove. On Debian 13
-# the "otherwise" branch is the normal one: the awscli deps orphaned when the
-# shared preinstall purges awscli are still pending at this point.
-VIRTUALENV_DEPS_RE='python3-(distlib|filelock|platformdirs)'
-ORPHANS=$(apt-get -s autoremove | awk '/^Remv /{print $2}')
-UNEXPECTED=$(echo "$ORPHANS" | grep -vxE "$VIRTUALENV_DEPS_RE" | grep -v '^$' || true)
-if [ -z "$UNEXPECTED" ]; then
-    apt-get -y autoremove
-else
-    echo "autoremove would also remove: $UNEXPECTED -- purging only virtualenv's orphaned deps"
-    EXPECTED=$(echo "$ORPHANS" | grep -xE "$VIRTUALENV_DEPS_RE" || true)
-    if [ -n "$EXPECTED" ]; then
-        apt-get -y purge $EXPECTED
-    fi
-fi
-if dpkg-query -W -f='${db:Status-Abbrev}' python3-filelock 2>/dev/null | grep -q '^ii'; then
-    echo "WARNING: python3-filelock is still installed (needed by: $(apt-cache rdepends --installed python3-filelock | tail -n +3 | xargs))"
-fi
 
 # post install steps
 curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"

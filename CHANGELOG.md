@@ -9,9 +9,8 @@
   * Database migrations run at boot via `initialize-database` (`manage.py migrate`) as before.
 * Remove the dead postfix configuration from `user_data.sh`. Since Zulip 10, the `zulip::local_mailserver` Puppet class removes postfix and runs Zulip's own SMTP server (`zulip-email-server`) for the incoming email gateway, so the postfix `sed` edits failed on every boot. The snakeoil certificate that server uses for STARTTLS is still regenerated per instance.
 * Upgrade oe-patterns-cdk-common 4.5.2 -> 4.8.0: Aurora PostgreSQL 15.13 -> 15.19 (15.13 reaches end of standard support 2026-12-31). The stack update upgrades the cluster in place; the database is offline for a few minutes, so run it in a maintenance window.
-* Fix a first-boot race where `REDIS_HOST` could be empty: CloudFormation can create the launch template before the ElastiCache cluster has an endpoint. The instance now looks the endpoint up at boot (cdk-common's `wait_for_endpoint_user_data()`, waiting up to 5 minutes) and also sets `REDIS_PORT`. The ASG creation timeout goes from 30 to 35 minutes to cover the wait.
+* Fix a first-boot race where Zulip's Redis host could be empty: CloudFormation can create the launch template before the ElastiCache cluster has an endpoint. Each instance now looks the Redis endpoint up at boot (waits up to 5 minutes). The ASG creation timeout goes from 30 to 35 minutes to cover the wait.
 * Fix the NLB HTTPS (443) target group health check: it now health-checks the ALB over HTTPS (`/elb-check`), so it reports healthy instead of relying on fail-open routing. Applies when `EnableIncomingEmail` is `true` (the default).
-* Add CDK unit tests (`make test-unit`)
 * devenv 2.8.3 -> 2.8.7
 * Bump versioned AMI parameter to `AsgAmiIdv220`
 

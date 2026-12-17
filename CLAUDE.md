@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-An AWS Marketplace "Pattern" that ships a custom AMI + a CDK-synthesized CloudFormation template for deploying Zulip 11.6 on AWS. The artifacts produced by this repo are (1) a Marketplace AMI built by Packer, (2) a CloudFormation template that consumers launch from the Marketplace listing, and (3) a Marketplace PLF (Product Listing Form) generated from `plf_config.yaml`.
+An AWS Marketplace "Pattern" that ships a custom AMI + a CDK-synthesized CloudFormation template for deploying Zulip 12.7 on AWS. The artifacts produced by this repo are (1) a Marketplace AMI built by Packer, (2) a CloudFormation template that consumers launch from the Marketplace listing, and (3) the AWS Marketplace listing metadata in `marketplace_config.yaml` (used by `make marketplace-validate` / `marketplace-submit`; the legacy PLF spreadsheet flow, `make plf`, still reads `plf_config.yaml`).
 
 ## Development model: everything runs in Docker
 
-All commands execute inside the `devenv` container (`ordinaryexperts/aws-marketplace-patterns-devenv:2.8.3`, defined in `Dockerfile` + `docker-compose.yml`). Do **not** run `cdk`, `taskcat`, `python`, or `pip` directly on the host — go through `make` targets, which wrap `docker compose run`.
+All commands execute inside the `devenv` container (`ordinaryexperts/aws-marketplace-patterns-devenv:2.8.7`, defined in `Dockerfile` + `docker-compose.yml`). Do **not** run `cdk`, `taskcat`, `python`, or `pip` directly on the host — go through `make` targets, which wrap `docker compose run`.
 
 `common.mk` is fetched from the external [`aws-marketplace-utilities`](https://github.com/ordinaryexperts/aws-marketplace-utilities) repo at pin `1.9.2` via `make update-common`. It is git-ignored and provides most `make` targets (`build`, `synth`, `deploy`, `lint`, `test-main`, `ami-ec2-build`, `plf`, `clean-*`, etc.). **Do not add targets to `common.mk`** — it is managed in the utilities repo. The repo-local `Makefile` only holds overrides for `update-common` and a dev-account-specific `deploy`.
 
