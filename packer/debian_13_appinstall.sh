@@ -1,7 +1,7 @@
 set -euo pipefail
 
 # aws-marketplace-utilities commit (feature/debian-13); a SHA because raw.githubusercontent.com caches branch URLs
-SCRIPT_VERSION=8eb8d2f4173381ba20821fe6d9a45374687d6bfe
+SCRIPT_VERSION=b4a52a6188a0e2cfdc87ff29c292e976a543d468
 SCRIPT_PREINSTALL=debian_13_preinstall.sh
 SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 
