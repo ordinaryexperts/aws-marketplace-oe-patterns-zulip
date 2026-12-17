@@ -22,7 +22,7 @@ Run `make update-common` first in a fresh clone. Then:
 - `make deploy` — deploys the dev stack (`oe-patterns-zulip-$USER`) with hardcoded dev parameters; edit `Makefile` locally to change them
 - `make destroy` — tear down the dev stack
 - `make lint` — runs the shared linter from `common.mk`
-- `make ami-ec2-build` — builds the Zulip AMI in EC2 via Packer (runs `packer/ubuntu_2404_appinstall.sh`, which itself pulls pre/post-install scripts from `aws-marketplace-utilities@1.9.2`). Updates the AMI ID list in `cdk/zulip/zulip_stack.py` between the `# make ami-ec2-build` / `# End generated code block.` markers.
+- `make ami-ec2-build` — builds the Zulip AMI in EC2 via Packer (runs `packer/debian_13_appinstall.sh`, which itself pulls the `debian_13_{pre,post}install.sh` scripts from `aws-marketplace-utilities`, pinned by `SCRIPT_VERSION`). Updates the AMI ID list in `cdk/zulip/zulip_stack.py` between the `# make ami-ec2-build` / `# End generated code block.` markers.
 - `make test-main` — runs TaskCat using `test/main-test/.taskcat.yml` (synthesizes the template into `test/main-test/template.yaml` first). This is what CI runs.
 - `make plf` / `make plf-skip-pricing` / `make plf-skip-region` — regenerate the Marketplace PLF spreadsheet from `plf_config.yaml`
 
@@ -45,7 +45,7 @@ Zulip-specific pieces in `zulip_stack.py`:
 
 ### AMI build
 
-`packer/ami.json` + `packer/ubuntu_2404_appinstall.sh` build an Ubuntu 24.04 AMI with Zulip `11.6` pre-installed. `ami.json` uses a `source_ami_filter` pinned to Canonical's `hvm-ssd-gp3` 24.04 images so Packer always picks the latest patched base at build time. The provisioning script delegates pre/post-install common work to scripts pulled from `aws-marketplace-utilities@1.9.2`. To bump Zulip, edit `ZULIP_VERSION` in `ubuntu_2404_appinstall.sh` and rebuild with `make ami-ec2-build`.
+`packer/ami.json` + `packer/debian_13_appinstall.sh` build a Debian 13 (trixie) AMI with Zulip pre-installed (`ZULIP_VERSION` in the script). `ami.json` uses a `source_ami_filter` on the official Debian images (owner `136693071363`, `debian-13-amd64-*`, root device `/dev/xvda`, SSH user `admin`) so Packer always picks the latest patched base at build time. The provisioning script delegates pre/post-install common work to `debian_13_{pre,post}install.sh` pulled from `aws-marketplace-utilities` at `SCRIPT_VERSION`. To bump Zulip, edit `ZULIP_VERSION` in `debian_13_appinstall.sh` and rebuild with `make ami-ec2-build`.
 
 ### Template versioning
 

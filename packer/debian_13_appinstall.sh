@@ -1,11 +1,12 @@
 set -euo pipefail
 
-SCRIPT_VERSION=1.9.2
-SCRIPT_PREINSTALL=ubuntu_2204_2404_preinstall.sh
-SCRIPT_POSTINSTALL=ubuntu_2204_2404_postinstall.sh
+# aws-marketplace-utilities commit (feature/debian-13); a SHA because raw.githubusercontent.com caches branch URLs
+SCRIPT_VERSION=8eb8d2f4173381ba20821fe6d9a45374687d6bfe
+SCRIPT_PREINSTALL=debian_13_preinstall.sh
+SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 
 # preinstall steps
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
 chmod +x "$SCRIPT_PREINSTALL"
 ./"$SCRIPT_PREINSTALL"
 rm $SCRIPT_PREINSTALL
@@ -158,7 +159,7 @@ rm -f /etc/ssl/certs/ssl-cert-snakeoil.pem
 rm -rf /var/log/zulip/*
 rm -f /etc/zulip/zulip-secrets.conf
 
-pip install boto3 --break-system-packages
+apt-get -y install python3-boto3
 cat <<EOF > /root/check-secrets.py
 #!/usr/bin/env python3
 
@@ -228,7 +229,7 @@ systemctl disable supervisor
 rm -rf /var/log/zulip/*
 
 # post install steps
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
 chmod +x "$SCRIPT_POSTINSTALL"
 ./"$SCRIPT_POSTINSTALL"
 rm $SCRIPT_POSTINSTALL
