@@ -17,6 +17,9 @@ deploy: build
 	--parameters EnableMobilePushNotifications=true \
 	--parameters SesCreateDomainIdentity=true
 
+test-unit: build
+	docker compose run -w /code/cdk --rm devenv python3 -m pytest -v tests/unit
+
 test-integration: build
 	docker compose run -w /code/test/integration --rm devenv bash -c "pip3 install -q -r requirements.txt --break-system-packages && pytest -v $(INTEGRATION_TEST_FILE)"
 

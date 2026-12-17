@@ -1,0 +1,67 @@
+import json
+
+import aws_cdk as core
+import aws_cdk.assertions as assertions
+
+from zulip.zulip_stack import ZulipStack
+
+
+def synth():
+    app = core.App()
+    stack = ZulipStack(app, "zulip")
+    return assertions.Template.from_stack(stack)
+
+
+def _launch_template_user_data_body(t):
+    lts = t.find_resources("AWS::EC2::LaunchTemplate")
+    assert len(lts) == 1
+    user_data = next(iter(lts.values()))["Properties"]["LaunchTemplateData"]["UserData"]
+    return user_data["Fn::Base64"]["Fn::Sub"][0]
+
+
+def _instance_role_statements(t):
+    role = t.find_resources("AWS::IAM::Role")["AsgInstanceRole"]
+    return [
+        statement
+        for policy in role["Properties"].get("Policies", [])
+        for statement in policy["PolicyDocument"]["Statement"]
+    ]
+
+
+def _actions(statement):
+    actions = statement["Action"]
+    return actions if isinstance(actions, list) else [actions]
+
+
+def test_user_data_looks_up_redis_endpoint_at_boot():
+    # CloudFormation can create the launch template before the cache cluster
+    # has an endpoint; ${RedisCluster.RedisEndpoint.Address} then resolves to
+    # "" and Zulip boots with an empty REDIS_HOST.
+    body = _launch_template_user_data_body(synth())
+    assert "describe-cache-clusters" in body
+    assert "${RedisCluster.RedisEndpoint" not in body
+
+
+def test_zulip_settings_use_looked_up_redis_endpoint():
+    body = _launch_template_user_data_body(synth())
+    assert 'REDIS_HOST = "$REDIS_HOST"' in body
+    assert 'REDIS_PORT = $REDIS_PORT' in body
+    # the lookup must run before settings.py is written
+    assert body.index("describe-cache-clusters") < body.index("cat <<EOF > /etc/zulip/settings.py")
+
+
+def test_instance_role_can_describe_its_redis_cluster():
+    statements = [
+        s for s in _instance_role_statements(synth())
+        if "elasticache:DescribeCacheClusters" in _actions(s)
+    ]
+    assert len(statements) == 1
+    assert statements[0]["Effect"] == "Allow"
+    assert '{"Ref": "RedisCluster"}' in json.dumps(statements[0]["Resource"])
+
+
+def test_asg_creation_policy_covers_redis_wait():
+    # 30 minutes for the Zulip boot plus up to 5 minutes waiting for Redis
+    asg = synth().find_resources("AWS::AutoScaling::AutoScalingGroup")["Asg"]
+    timeout = asg["CreationPolicy"]["ResourceSignal"]["Timeout"]
+    assert timeout == "PT35M"

@@ -8,7 +8,9 @@
   * Security: 12.5 fixes arbitrary file read/append/delete on local-disk upload storage, which this pattern uses (GHSA-f7qf-999g-f6h9), and cross-organization file access via resumable uploads (GHSA-6c7c-7xjc-qm48). 12.6 fixes unauthenticated file deletion (GHSA-m6r3-3498-4vwm), Camo proxy bypasses, stale file access after message edits, and OIDC logins accepting unverified emails. 12.7 replaces `orjson` with `meteorjson` for several heap buffer overflow CVEs.
   * Database migrations run at boot via `initialize-database` (`manage.py migrate`) as before.
 * Remove the dead postfix configuration from `user_data.sh`. Since Zulip 10, the `zulip::local_mailserver` Puppet class removes postfix and runs Zulip's own SMTP server (`zulip-email-server`) for the incoming email gateway, so the postfix `sed` edits failed on every boot. The snakeoil certificate that server uses for STARTTLS is still regenerated per instance.
-* Upgrade oe-patterns-cdk-common 4.5.2 -> 4.7.0: Aurora PostgreSQL 15.13 -> 15.19 (15.13 reaches end of standard support 2026-12-31). The stack update upgrades the cluster in place; the database is offline for a few minutes, so run it in a maintenance window.
+* Upgrade oe-patterns-cdk-common 4.5.2 -> 4.8.0: Aurora PostgreSQL 15.13 -> 15.19 (15.13 reaches end of standard support 2026-12-31). The stack update upgrades the cluster in place; the database is offline for a few minutes, so run it in a maintenance window.
+* Fix a first-boot race where `REDIS_HOST` could be empty: CloudFormation can create the launch template before the ElastiCache cluster has an endpoint. The instance now looks the endpoint up at boot (cdk-common's `wait_for_endpoint_user_data()`, waiting up to 5 minutes) and also sets `REDIS_PORT`. The ASG creation timeout goes from 30 to 35 minutes to cover the wait.
+* Add CDK unit tests (`make test-unit`)
 * devenv 2.8.3 -> 2.8.7
 * Bump versioned AMI parameter to `AsgAmiIdv220`
 

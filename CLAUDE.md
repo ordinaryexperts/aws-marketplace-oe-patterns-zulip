@@ -25,14 +25,15 @@ Run `make update-common` first in a fresh clone. Then:
 - `make ami-ec2-build` — builds the Zulip AMI in EC2 via Packer (runs `packer/debian_13_appinstall.sh`, which itself pulls the `debian_13_{pre,post}install.sh` scripts from `aws-marketplace-utilities`, pinned by `SCRIPT_VERSION`). Updates the AMI ID list in `cdk/zulip/zulip_stack.py` between the `# make ami-ec2-build` / `# End generated code block.` markers.
 - `make test-main` — runs TaskCat using `test/main-test/.taskcat.yml` (synthesizes the template into `test/main-test/template.yaml` first). This is what CI runs.
 - `make plf` / `make plf-skip-pricing` / `make plf-skip-region` — regenerate the Marketplace PLF spreadsheet from `plf_config.yaml`
+- `make test-unit` — runs the CDK unit tests in `cdk/tests/unit/` (synthesizes the stack and asserts on the template)
 
-There is no unit-test suite; correctness is validated by `cdk synth` succeeding and by TaskCat end-to-end deploys.
+Beyond the unit tests, correctness is validated by `cdk synth` succeeding and by TaskCat end-to-end deploys.
 
 ## Architecture
 
 ### CDK app
 
-`cdk/app.py` → `cdk/zulip/zulip_stack.py` — single `ZulipStack` (CDK 2.225.0, Python). The stack is almost entirely composed of constructs from `oe-patterns-cdk-common` (pinned to `4.5.1` in `cdk/setup.py`): `Vpc`, `Dns`, `AssetsBucket`, `Ses`, `DbSecret`, `AuroraPostgresql`, `ElasticacheRedis`, `RabbitMQ`, `Secret`, `Asg`, `Alb`, `Util`. When something looks "missing" (parameter groups, IAM boilerplate, SG wiring), it is almost certainly coming from those shared constructs — read them in the common repo rather than re-implementing here.
+`cdk/app.py` → `cdk/zulip/zulip_stack.py` — single `ZulipStack` (CDK 2.225.0, Python). The stack is almost entirely composed of constructs from `oe-patterns-cdk-common` (pinned to `4.8.0` in `cdk/setup.py`): `Vpc`, `Dns`, `AssetsBucket`, `Ses`, `DbSecret`, `AuroraPostgresql`, `ElasticacheRedis`, `RabbitMQ`, `Secret`, `Asg`, `Alb`, `Util`. When something looks "missing" (parameter groups, IAM boilerplate, SG wiring), it is almost certainly coming from those shared constructs — read them in the common repo rather than re-implementing here.
 
 Zulip-specific pieces in `zulip_stack.py`:
 
@@ -41,7 +42,7 @@ Zulip-specific pieces in `zulip_stack.py`:
 - **Wildcard DNS**: a second A record for `*.{hostname}` is created so Zulip realms can use subdomains.
 - **MX record** to the hostname itself (conditional on incoming email), since the NLB receives SMTP.
 - **Instance-side secret**: the ASG writes to `{StackName}/instance/credentials-*` in Secrets Manager (granted by `asg_update_secret_policy`) to persist per-instance Zulip secrets (`secret_key`, `zulip_org_key`, `avatar_salt`, generated SMTP password, etc.) so subsequent instances/reboots share them.
-- **User data**: `cdk/zulip/user_data.sh` is read at synth time and passed to the `Asg` construct. It uses **CloudFormation `${Var}` substitution syntax**, not shell variables — anything like `${AsgAppLogGroup}`, `${AWS::Region}`, or keys from `user_data_variables` is substituted by CFN during stack create. Shell variables inside the script are escaped (`\$VAR`) or use `$(...)` where needed. Edit carefully.
+- **User data**: `cdk/zulip/user_data.sh` is read at synth time and passed to the `Asg` construct. It uses **CloudFormation `${Var}` substitution syntax**, not shell variables — anything like `${AsgAppLogGroup}`, `${AWS::Region}`, or keys from `user_data_variables` is substituted by CFN during stack create. Shell variables inside the script are escaped (`\$VAR`) or use `$(...)` where needed. Edit carefully. The Redis endpoint is not a GetAtt: the `# REDIS_ENDPOINT_WAIT` line is replaced at synth time with cdk-common's boot-time lookup, which exports `$REDIS_HOST`/`$REDIS_PORT`.
 
 ### AMI build
 

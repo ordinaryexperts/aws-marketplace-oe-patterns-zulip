@@ -209,14 +209,18 @@ class ZulipStack(Stack):
         # asg
         with open("zulip/user_data.sh") as f:
             user_data = f.read()
+        # look the Redis endpoint up at boot: the GetAtt can resolve empty if the
+        # launch template is created before the cluster has an endpoint
+        assert "# REDIS_ENDPOINT_WAIT\n" in user_data
+        user_data = user_data.replace("# REDIS_ENDPOINT_WAIT\n", redis.wait_for_endpoint_user_data())
         asg = Asg(
             self,
             "Asg",
-            additional_iam_role_policies=[asg_update_secret_policy, asg_describe_broker_policy],
+            additional_iam_role_policies=[asg_update_secret_policy, asg_describe_broker_policy, redis.describe_policy()],
             ami_id=AMI_ID,
             ami_id_param_name_suffix=NEXT_RELEASE_PREFIX,
             allow_associate_address = True,
-            create_and_update_timeout_minutes = 30,
+            create_and_update_timeout_minutes = 35, # 30 for the Zulip boot + 5 for the Redis endpoint wait
             default_instance_type = 't3.large',
             excluded_instance_families = ['t2'],
             excluded_instance_sizes = ['nano', 'micro', 'small', 'medium'],
