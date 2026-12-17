@@ -65,3 +65,18 @@ def test_asg_creation_policy_covers_redis_wait():
     asg = synth().find_resources("AWS::AutoScaling::AutoScalingGroup")["Asg"]
     timeout = asg["CreationPolicy"]["ResourceSignal"]["Timeout"]
     assert timeout == "PT35M"
+
+
+def test_nlb_https_target_group_health_checks_alb_over_https():
+    # The NLB forwards 443 to the ALB's HTTPS listener. Left at the default,
+    # an ALB-type target group health-checks over HTTP on the traffic port,
+    # which can never pass against an HTTPS listener, so the target stayed
+    # unhealthy and the NLB relied on fail-open routing.
+    tgs = synth().find_resources("AWS::ElasticLoadBalancingV2::TargetGroup")
+    nlb_https = [
+        tg["Properties"] for tg in tgs.values()
+        if tg["Properties"].get("TargetType") == "alb" and tg["Properties"].get("Port") == 443
+    ]
+    assert len(nlb_https) == 1
+    assert nlb_https[0].get("HealthCheckProtocol") == "HTTPS"
+    assert nlb_https[0].get("HealthCheckPath") == "/elb-check"

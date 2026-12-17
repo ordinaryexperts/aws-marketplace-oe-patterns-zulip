@@ -330,6 +330,9 @@ class ZulipStack(Stack):
         nlb_https_target_group = aws_elasticloadbalancingv2.CfnTargetGroup(
             self,
             "NlbHttpsTargetGroup",
+            # the ALB listener on 443 is HTTPS; the default (HTTP) check could never pass
+            health_check_path="/elb-check",
+            health_check_protocol="HTTPS",
             port=443,
             protocol="TCP",
             target_type="alb",
