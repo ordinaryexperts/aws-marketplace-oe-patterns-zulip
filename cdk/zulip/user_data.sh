@@ -45,6 +45,9 @@ RABBITMQ_HOST=$(aws mq describe-broker --broker-id "$RABBITMQ_ID" --region ${AWS
     --query 'BrokerInstances[0].Endpoints[0]' --output text \
   | sed -E 's|^amqps?://||; s|:[0-9]+$||')
 
+# Redis endpoint lookup (exports REDIS_HOST / REDIS_PORT); replaced at synth time
+# REDIS_ENDPOINT_WAIT
+
 /root/check-secrets.py ${AWS::Region} ${InstanceSecretName}
 
 aws ssm get-parameter \
@@ -105,7 +108,8 @@ RABBITMQ_USE_TLS = True
 ## To use another RabbitMQ user than the default "zulip", set RABBITMQ_USERNAME here.
 RABBITMQ_USERNAME = "$RABBITMQ_USERNAME"
 
-REDIS_HOST = "${RedisCluster.RedisEndpoint.Address}"
+REDIS_HOST = "$REDIS_HOST"
+REDIS_PORT = $REDIS_PORT
 
 MEMCACHED_LOCATION = "127.0.0.1:11211"
 ## To authenticate to memcached, set memcached_password in zulip-secrets.conf,
@@ -192,14 +196,12 @@ psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "ALTER ROLE zulip SET
 psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "CREATE SCHEMA IF NOT EXISTS zulip AUTHORIZATION zulip"
 rm /root/.pgpass
 
-# postfix config
-/usr/sbin/make-ssl-cert generate-default-snakeoil
-echo -n '${Hostname}' > /etc/mailname
-sed -i 's/\(mydestination = localhost,\) .*/\1 ${Hostname}/' /etc/postfix/main.cf
-sed -i 's/myhostname = .*/myhostname = ${Hostname}/' /etc/postfix/main.cf
-ESCAPED_HOSTNAME=$(echo "${Hostname}" | sed 's/\([.-]\)/\\\\\1/g')
-sed -i "s|if .*|if /@$ESCAPED_HOSTNAME|" /etc/postfix/virtual
-service postfix restart
+# incoming email: since Zulip 10, zulip::local_mailserver runs Zulip's own
+# SMTP server (supervisor program zulip-email-server, port 25) and removes
+# postfix; it uses EMAIL_GATEWAY_PATTERN above and the snakeoil cert for
+# STARTTLS. Regenerate the cert per instance rather than sharing the
+# AMI-baked key.
+/usr/sbin/make-ssl-cert generate-default-snakeoil --force-overwrite
 
 sed -i "/ssl_certificate_key/a\    location /elb-check { access_log off; return 200 'ok'; add_header Content-Type text/plain; }" /etc/nginx/sites-available/zulip-enterprise
 service nginx restart

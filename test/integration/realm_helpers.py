@@ -89,8 +89,8 @@ def bootstrap_realm(ssm_client, instance_id: str, base_url: str) -> Dict[str, st
 
     setup_cmds = [
         "set -eu",
-        # Ubuntu 24.04 sets fs.protected_regular=2, which blocks even root from
-        # `tee`-overwriting a file in a sticky dir (/tmp) owned by another user.
+        # fs.protected_regular (on by default on Debian and Ubuntu) blocks even root:
+        # it can't `tee`-overwrite a file in a sticky dir (/tmp) owned by another user.
         # Remove any stale password file from a prior run before writing.
         f"sudo rm -f {pw_file}",
         f"echo {password!r} | sudo tee {pw_file} >/dev/null",

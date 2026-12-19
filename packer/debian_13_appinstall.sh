@@ -1,11 +1,13 @@
+#!/bin/bash
 set -euo pipefail
 
-SCRIPT_VERSION=1.9.2
-SCRIPT_PREINSTALL=ubuntu_2204_2404_preinstall.sh
-SCRIPT_POSTINSTALL=ubuntu_2204_2404_postinstall.sh
+# aws-marketplace-utilities release with the shared pre/postinstall scripts
+SCRIPT_VERSION=1.11.0
+SCRIPT_PREINSTALL=debian_13_preinstall.sh
+SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 
 # preinstall steps
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_PREINSTALL"
 chmod +x "$SCRIPT_PREINSTALL"
 ./"$SCRIPT_PREINSTALL"
 rm $SCRIPT_PREINSTALL
@@ -14,7 +16,7 @@ rm $SCRIPT_PREINSTALL
 # Zulip configuration
 #
 
-ZULIP_VERSION=12.1
+ZULIP_VERSION=12.7
 
 # configure CloudWatch Logs
 cat <<EOF > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
@@ -158,7 +160,7 @@ rm -f /etc/ssl/certs/ssl-cert-snakeoil.pem
 rm -rf /var/log/zulip/*
 rm -f /etc/zulip/zulip-secrets.conf
 
-pip install boto3 --break-system-packages
+apt-get -y install python3-boto3
 cat <<EOF > /root/check-secrets.py
 #!/usr/bin/env python3
 
@@ -227,8 +229,22 @@ systemctl disable supervisor
 # clean out logs
 rm -rf /var/log/zulip/*
 
+# Remove virtualenv. Zulip's installer apt-installs it (VENV_DEPENDENCIES in
+# scripts/lib/setup_venv.py), but the production venv is built with uv, so it is
+# not used at runtime. It drags in python3-filelock 3.18.0, which Debian marks
+# vulnerable to CVE-2026-112940 with no trixie fix (fails the AMI scan gate).
+# Zulip's in-place upgrade reinstalls it; that is harmless. The orphaned deps
+# (python3-distlib/filelock/platformdirs) go in the shared postinstall's autoremove.
+# Fail the build rather than purge anything else that depends on virtualenv.
+UNEXPECTED_PURGE=$(apt-get -s purge virtualenv python3-virtualenv | awk '/^Purg /{print $2}' | grep -vxE 'virtualenv|python3-virtualenv' || true)
+if [ -n "$UNEXPECTED_PURGE" ]; then
+    echo "ERROR: purging virtualenv would also remove: $(echo "$UNEXPECTED_PURGE" | tr "\n" " ")"
+    exit 1
+fi
+apt-get -y purge virtualenv python3-virtualenv
+
 # post install steps
-curl -O "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
+curl -fO "https://raw.githubusercontent.com/ordinaryexperts/aws-marketplace-utilities/$SCRIPT_VERSION/packer_provisioning_scripts/$SCRIPT_POSTINSTALL"
 chmod +x "$SCRIPT_POSTINSTALL"
 ./"$SCRIPT_POSTINSTALL"
 rm $SCRIPT_POSTINSTALL
