@@ -8,14 +8,17 @@ deploy: build
 	--require-approval never \
 	--parameters AlbCertificateArn=arn:aws:acm:us-east-1:992593896645:certificate/943928d7-bfce-469c-b1bf-11561024580e \
 	--parameters AlbIngressCidr=0.0.0.0/0 \
-	--parameters AsgAmiIdv220=ami-08e7b16587cf19ec0 \
+	--parameters AsgAmiIdv220=ami-0f23e0da67cb9683b \
 	--parameters AsgReprovisionString=20230824.1 \
 	--parameters AsgInstanceType=m5.large \
 	--parameters DnsHostname=zulip-${USER}.dev.patterns.ordinaryexperts.com \
 	--parameters DnsRoute53HostedZoneName=dev.patterns.ordinaryexperts.com \
 	--parameters EmailIngressCidr=0.0.0.0/0 \
 	--parameters EnableMobilePushNotifications=true \
-	--parameters SesCreateDomainIdentity=true
+	--parameters SesCreateDomainIdentity=false
+
+test-unit: build
+	docker compose run -w /code/cdk --rm devenv python3 -m pytest -v tests/unit
 
 test-integration: build
 	docker compose run -w /code/test/integration --rm devenv bash -c "pip3 install -q -r requirements.txt --break-system-packages && pytest -v $(INTEGRATION_TEST_FILE)"

@@ -29,7 +29,7 @@ from oe_patterns_cdk_common.ses import Ses
 from oe_patterns_cdk_common.util import Util
 from oe_patterns_cdk_common.vpc import Vpc
 
-AMI_ID="ami-08e7b16587cf19ec0" # ordinary-experts-patterns-zulip-2.2.0-20261214-0247 (dev AMI)
+AMI_ID="ami-0b0ceb5e2f478b416" # ordinary-experts-patterns-zulip-2.2.0-20261217-0338
 NEXT_RELEASE_PREFIX="v220"
 
 if 'TEMPLATE_VERSION' in os.environ:
@@ -209,14 +209,19 @@ class ZulipStack(Stack):
         # asg
         with open("zulip/user_data.sh") as f:
             user_data = f.read()
+        # look the Redis endpoint up at boot: the GetAtt can resolve empty if the
+        # launch template is created before the cluster has an endpoint
+        if user_data.count("# REDIS_ENDPOINT_WAIT\n") != 1:
+            raise ValueError("zulip/user_data.sh must contain exactly one '# REDIS_ENDPOINT_WAIT' line")
+        user_data = user_data.replace("# REDIS_ENDPOINT_WAIT\n", redis.wait_for_endpoint_user_data())
         asg = Asg(
             self,
             "Asg",
-            additional_iam_role_policies=[asg_update_secret_policy, asg_describe_broker_policy],
+            additional_iam_role_policies=[asg_update_secret_policy, asg_describe_broker_policy, redis.describe_policy()],
             ami_id=AMI_ID,
             ami_id_param_name_suffix=NEXT_RELEASE_PREFIX,
             allow_associate_address = True,
-            create_and_update_timeout_minutes = 30,
+            create_and_update_timeout_minutes = 35, # 30 for the Zulip boot + 5 for the Redis endpoint wait
             default_instance_type = 't3.large',
             excluded_instance_families = ['t2'],
             excluded_instance_sizes = ['nano', 'micro', 'small', 'medium'],
@@ -326,6 +331,9 @@ class ZulipStack(Stack):
         nlb_https_target_group = aws_elasticloadbalancingv2.CfnTargetGroup(
             self,
             "NlbHttpsTargetGroup",
+            # the ALB listener on 443 is HTTPS; the default (HTTP) check could never pass
+            health_check_path="/elb-check",
+            health_check_protocol="HTTPS",
             port=443,
             protocol="TCP",
             target_type="alb",

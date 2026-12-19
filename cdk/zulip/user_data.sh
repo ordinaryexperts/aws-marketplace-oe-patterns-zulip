@@ -45,6 +45,9 @@ RABBITMQ_HOST=$(aws mq describe-broker --broker-id "$RABBITMQ_ID" --region ${AWS
     --query 'BrokerInstances[0].Endpoints[0]' --output text \
   | sed -E 's|^amqps?://||; s|:[0-9]+$||')
 
+# Redis endpoint lookup (exports REDIS_HOST / REDIS_PORT); replaced at synth time
+# REDIS_ENDPOINT_WAIT
+
 /root/check-secrets.py ${AWS::Region} ${InstanceSecretName}
 
 aws ssm get-parameter \
@@ -105,7 +108,8 @@ RABBITMQ_USE_TLS = True
 ## To use another RabbitMQ user than the default "zulip", set RABBITMQ_USERNAME here.
 RABBITMQ_USERNAME = "$RABBITMQ_USERNAME"
 
-REDIS_HOST = "${RedisCluster.RedisEndpoint.Address}"
+REDIS_HOST = "$REDIS_HOST"
+REDIS_PORT = $REDIS_PORT
 
 MEMCACHED_LOCATION = "127.0.0.1:11211"
 ## To authenticate to memcached, set memcached_password in zulip-secrets.conf,
