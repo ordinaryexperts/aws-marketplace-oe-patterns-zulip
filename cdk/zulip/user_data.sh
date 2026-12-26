@@ -9,7 +9,11 @@ systemctl start amazon-cloudwatch-agent
 # reprovision if access key is rotated
 # access key serial: ${SesInstanceUserAccessKeySerial}
 
+# Everything below writes credentials (/opt/oe/patterns/*.json, /root/.pgpass,
+# /etc/zulip/zulip-secrets.conf): create files root-only by default.
+umask 077
 mkdir -p /opt/oe/patterns
+chmod 700 /opt/oe/patterns
 
 # secretsmanager
 SECRET_ARN="${DbSecretArn}"
@@ -66,6 +70,8 @@ SMTP_PASSWORD=$(cat /opt/oe/patterns/instance.json | jq -r .smtp_password)
 ZULIP_ORG_ID=$(cat /opt/oe/patterns/instance.json | jq -r .zulip_org_id)
 ZULIP_ORG_KEY=$(cat /opt/oe/patterns/instance.json | jq -r .zulip_org_key)
 
+# zulip.conf and settings.py hold no secrets; Zulip's Puppet manifest makes them 0644
+umask 022
 cat <<EOF > /etc/zulip/zulip.conf
 [machine]
 puppet_classes = zulip::profile::app_frontend
@@ -156,6 +162,12 @@ ENABLE_GRAVATAR = True
 ## setup in the default Zulip nginx configuration.  Setting CAMO_URI
 ## to "" will disable the Camo integration.
 CAMO_URI = ""
+
+## Stack updates replace the instance: the new instance runs the database
+## migrations while the old one is still serving. Build and drop indexes
+## CONCURRENTLY so those migrations (e.g. Zulip 13.0's zerver_message topic
+## index rebuilds) don't lock tables the running server writes to.
+MIGRATIONS_ADD_REMOVE_INDEXES_CONCURRENTLY = True
 EOF
 if [ -n "${AdminEmail}" ]; then
     sed -i 's|ZULIP_ADMINISTRATOR = .*|ZULIP_ADMINISTRATOR = "${AdminEmail}"|' /etc/zulip/settings.py
@@ -173,6 +185,10 @@ if [ "${EnableMobilePushNotifications}" == "true" ]; then
     sed -i 's|# PUSH_NOTIFICATION_BOUNCER_URL = .*|PUSH_NOTIFICATION_BOUNCER_URL = "https://push.zulipchat.com"|' /etc/zulip/settings.py
 fi
 
+# owner, group and mode match Zulip's Puppet manifest (zulip::profile::base);
+# create the file with them before writing any secret into it
+umask 077
+install -m 0640 -o zulip -g zulip /dev/null /etc/zulip/zulip-secrets.conf
 cat <<EOF > /etc/zulip/zulip-secrets.conf
 [secrets]
 avatar_salt = $AVATAR_SALT
@@ -191,10 +207,10 @@ postgres_password = $DB_PASSWORD
 EOF
 
 echo "${DbCluster.Endpoint.Address}:5432:zulip:zulip:$DB_PASSWORD" > /root/.pgpass
-chmod 600 /root/.pgpass
 psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "ALTER ROLE zulip SET search_path TO zulip,public"
 psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "CREATE SCHEMA IF NOT EXISTS zulip AUTHORIZATION zulip"
 rm /root/.pgpass
+umask 022
 
 # incoming email: since Zulip 10, zulip::local_mailserver runs Zulip's own
 # SMTP server (supervisor program zulip-email-server, port 25) and removes
