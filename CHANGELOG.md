@@ -1,5 +1,18 @@
 # Unreleased
 
+# 3.0.0
+
+* Upgrade Zulip from 12.7 to 13.5 (a new major version; see the [Zulip 13.0 release notes](https://zulip.readthedocs.io/en/latest/overview/changelog.html#zulip-server-13-0))
+  * Security: 13.3 to 13.5 carry the same fixes as 12.5 to 12.7 (GHSA-f7qf-999g-f6h9, GHSA-6c7c-7xjc-qm48, GHSA-m6r3-3498-4vwm, GHSA-fm99-v63h-q6wv, GHSA-gfjf-c5f3-846x, the Camo bypasses, and `meteorjson` replacing `orjson`)
+  * **Upgrading an existing stack:** take a manual snapshot of the Aurora cluster first (RDS console, or `aws rds create-db-cluster-snapshot`). A failed or rolled-back update can leave the database partly migrated, and the snapshot is the only way back to 12.7. Then update the stack with the 3.0.0 template. CloudFormation starts a new Zulip 13.5 instance, which runs the database migrations on first boot while the old 12.7 instance keeps serving, and removes the old instance once the new one is healthy. In our test (a small organization), the update took 10 minutes, about 3 of them for the new instance, and the site answered every request (sampled every 5 seconds). On large organizations, Zulip 13.0 rebuilds four indexes on the message table (migrations `0808`/`0809`). This takes longer, and while it runs the database needs free storage for a second copy of those indexes. The pattern now sets `MIGRATIONS_ADD_REMOVE_INDEXES_CONCURRENTLY = True`, so these index builds don't lock the message table while the old instance is still serving. Run the update in a maintenance window anyway.
+  * The Heroku integration now only accepts Heroku app webhooks; legacy deploy hooks must be set up again
+  * `<time:...>` message syntax now only accepts ISO 8601 timestamps
+  * The `MAX_BULK_NEW_SUBSCRIPTION_MESSAGES` setting is renamed to `MAX_BULK_SUBSCRIPTION_MESSAGES`. The pattern doesn't set it, and `/etc/zulip/settings.py` is regenerated on every new instance, so there is nothing to change
+* Security: `/etc/zulip/zulip-secrets.conf` was world-readable (0644). It is now `zulip:zulip` 0640, matching Zulip's own installer. The credential files under `/opt/oe/patterns/` (database, RabbitMQ and instance secrets) are now root-only (0600, directory 0700). Existing stacks get the fix when the update replaces the instance
+* Upgrade oe-patterns-cdk-common 4.8.0 -> 4.11.0. The ASG system log group (boot and OS logs: cloud-init, syslog, auth.log) now keeps logs for 90 days instead of 2 years; on stack update, CloudWatch expires events older than 90 days. The app log group still keeps 2 years
+* Upgrade aws-marketplace-utilities provisioning scripts 1.11.0 -> 1.13.0
+* Bump versioned AMI parameter to `AsgAmiIdv300`
+
 # 2.2.0
 
 * Base image is now Debian 13 (trixie) instead of Ubuntu 24.04: Debian provides free security updates for the full package set

@@ -85,3 +85,46 @@ def test_nlb_https_target_group_health_checks_alb_over_https(template):
     assert len(nlb_https) == 1
     assert nlb_https[0].get("HealthCheckProtocol") == "HTTPS"
     assert nlb_https[0].get("HealthCheckPath") == "/elb-check"
+
+
+def test_settings_build_indexes_concurrently(template):
+    # A stack update replaces the instance while the old one keeps serving, so
+    # the new instance runs migrations against a live database. Zulip 13.0
+    # stopped using CREATE/DROP INDEX CONCURRENTLY by default, which would lock
+    # zerver_message while its topic indexes are rebuilt.
+    body = _launch_template_user_data_body(template)
+    settings = body[body.index("cat <<EOF > /etc/zulip/settings.py"):]
+    settings = settings[:settings.index("\nEOF\n") + 1]
+    assert "\nMIGRATIONS_ADD_REMOVE_INDEXES_CONCURRENTLY = True\n" in settings
+
+
+def test_settings_do_not_use_removed_setting_names(template):
+    # renamed in Zulip 13.0 to MAX_BULK_SUBSCRIPTION_MESSAGES
+    body = _launch_template_user_data_body(template)
+    assert "MAX_BULK_NEW_SUBSCRIPTION_MESSAGES" not in body
+
+
+def test_zulip_secrets_file_is_not_world_readable(template):
+    # Same owner/group/mode as Zulip's Puppet manifest (zulip::profile::base),
+    # set before any secret is written into the file.
+    body = _launch_template_user_data_body(template)
+    install = "install -m 0640 -o zulip -g zulip /dev/null /etc/zulip/zulip-secrets.conf\n"
+    write = "cat <<EOF > /etc/zulip/zulip-secrets.conf\n"
+    assert body.count(write) == 1
+    assert body.index(install) < body.index(write)
+    assert body.rindex("umask 077", 0, body.index(write)) > body.rindex("umask 022", 0, body.index(write))
+
+
+def test_credential_files_are_written_root_only(template):
+    # /opt/oe/patterns/*.json and /root/.pgpass hold the DB, RabbitMQ and
+    # instance credentials; the umask must be 077 before the first of them is
+    # written and stay so until .pgpass is removed.
+    body = _launch_template_user_data_body(template)
+    first_write = body.index("> /opt/oe/patterns/")
+    umask_077 = body.index("umask 077\n")
+    assert umask_077 < first_write
+    assert body.index("umask 022\n") > body.index("> /opt/oe/patterns/instance.json")
+    pgpass = body.index("> /root/.pgpass")
+    assert body.rindex("umask 077", 0, pgpass) > body.rindex("umask 022", 0, pgpass)
+    assert body.index("rm /root/.pgpass") < body.index("umask 022", pgpass)
+    assert "set -x" not in body
