@@ -29,7 +29,7 @@ from oe_patterns_cdk_common.ses import Ses
 from oe_patterns_cdk_common.util import Util
 from oe_patterns_cdk_common.vpc import Vpc
 
-AMI_ID="ami-047bad514ae2a07c5" # ordinary-experts-patterns-zulip-3.0.0-20261226-0918
+AMI_ID="ami-0f23e0da67cb9683b" # ordinary-experts-patterns-zulip-2.2.0-20261217-0357 (dev AMI)
 NEXT_RELEASE_PREFIX="v300"
 
 if 'TEMPLATE_VERSION' in os.environ:
