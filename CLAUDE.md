@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-An AWS Marketplace "Pattern" that ships a custom AMI + a CDK-synthesized CloudFormation template for deploying Zulip 12.7 on AWS. The artifacts produced by this repo are (1) a Marketplace AMI built by Packer, (2) a CloudFormation template that consumers launch from the Marketplace listing, and (3) the AWS Marketplace listing metadata in `marketplace_config.yaml` (used by `make marketplace-validate` / `marketplace-submit`; the legacy PLF spreadsheet flow, `make plf`, still reads `plf_config.yaml`).
+An AWS Marketplace "Pattern" that ships a custom AMI + a CDK-synthesized CloudFormation template for deploying Zulip 13.5 on AWS. The artifacts produced by this repo are (1) a Marketplace AMI built by Packer, (2) a CloudFormation template that consumers launch from the Marketplace listing, and (3) the AWS Marketplace listing metadata in `marketplace_config.yaml` (used by `make marketplace-validate` / `marketplace-submit`; the legacy PLF spreadsheet flow, `make plf`, still reads `plf_config.yaml`).
 
 ## Development model: everything runs in Docker
 
@@ -33,7 +33,7 @@ Beyond the unit tests, correctness is validated by `cdk synth` succeeding and by
 
 ### CDK app
 
-`cdk/app.py` → `cdk/zulip/zulip_stack.py` — single `ZulipStack` (CDK 2.225.0, Python). The stack is almost entirely composed of constructs from `oe-patterns-cdk-common` (pinned to `4.8.0` in `cdk/setup.py`): `Vpc`, `Dns`, `AssetsBucket`, `Ses`, `DbSecret`, `AuroraPostgresql`, `ElasticacheRedis`, `RabbitMQ`, `Secret`, `Asg`, `Alb`, `Util`. When something looks "missing" (parameter groups, IAM boilerplate, SG wiring), it is almost certainly coming from those shared constructs — read them in the common repo rather than re-implementing here.
+`cdk/app.py` → `cdk/zulip/zulip_stack.py` — single `ZulipStack` (CDK 2.225.0, Python). The stack is almost entirely composed of constructs from `oe-patterns-cdk-common` (pinned to `4.11.0` in `cdk/setup.py`): `Vpc`, `Dns`, `AssetsBucket`, `Ses`, `DbSecret`, `AuroraPostgresql`, `ElasticacheRedis`, `RabbitMQ`, `Secret`, `Asg`, `Alb`, `Util`. When something looks "missing" (parameter groups, IAM boilerplate, SG wiring), it is almost certainly coming from those shared constructs — read them in the common repo rather than re-implementing here.
 
 Zulip-specific pieces in `zulip_stack.py`:
 
