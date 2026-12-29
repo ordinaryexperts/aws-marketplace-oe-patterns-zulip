@@ -84,7 +84,7 @@ def test_nlb_https_target_group_health_checks_alb_over_https(template):
     ]
     assert len(nlb_https) == 1
     assert nlb_https[0].get("HealthCheckProtocol") == "HTTPS"
-    assert nlb_https[0].get("HealthCheckPath") == "/elb-check"
+    assert nlb_https[0].get("HealthCheckPath") == "/health"
 
 
 def test_settings_build_indexes_concurrently(template):
@@ -128,3 +128,36 @@ def test_credential_files_are_written_root_only(template):
     assert body.rindex("umask 077", 0, pgpass) > body.rindex("umask 022", 0, pgpass)
     assert body.index("rm /root/.pgpass") < body.index("umask 022", pgpass)
     assert "set -x" not in body
+
+
+def test_alb_health_check_uses_zulip_health_endpoint(template):
+    # /elb-check was a static nginx location added before Zulip started, so
+    # new instances turned healthy while Django still returned errors.
+    # Zulip's /health is served by Django and checks its backing services.
+    tg = template.find_resources("AWS::ElasticLoadBalancingV2::TargetGroup")["AlbTargetGroup"]
+    assert tg["Properties"]["HealthCheckPath"] == "/health"
+    assert tg["Properties"]["Protocol"] == "HTTPS"
+    assert "elb-check" not in json.dumps(template.to_json())
+
+
+def test_zulip_trusts_vpc_load_balancers(template):
+    # nginx only answers /health for 127.0.0.1 and zulip.conf's
+    # [loadbalancer] ips; the ALB health-checks the instance by private IP.
+    body = _launch_template_user_data_body(template)
+    assert "vpc-ipv4-cidr-blocks" in body
+    assert 'crudini --set /etc/zulip/zulip.conf loadbalancer ips "$VPC_CIDRS"' in body
+    # keep the AMI's zulip.conf (puppet_classes include local_mailserver)
+    assert "cat <<EOF > /etc/zulip/zulip.conf" not in body
+    # the setting only takes effect once Puppet regenerates nginx's config
+    assert body.index("loadbalancer ips") < body.index("scripts/zulip-puppet-apply -f")
+
+
+def test_cfn_signal_waits_for_zulip_health(template):
+    body = _launch_template_user_data_body(template)
+    signal = body.index("cfn-signal --exit-code $success --stack ${AWS::StackName} --resource Asg")
+    assert body.index('HEALTH_URL="https://127.0.0.1/health"') < signal
+    # the health loop runs after Zulip is configured and started
+    assert body.index("initialize-database") < body.index("zulip-puppet-apply -f") < body.index("HEALTH_URL=")
+    # success is reset before the loop so a timeout fails the signal
+    loop = body[body.index("HEALTH_URL="):signal]
+    assert "success=1" in loop
