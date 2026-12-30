@@ -1,5 +1,10 @@
 # Unreleased
 
+* The ALB health check now uses Zulip's own `/health` endpoint instead of `/elb-check`. `/elb-check` was a static nginx response added before Zulip started, so a new or replacement instance was marked healthy and given traffic while Zulip was still starting and returning errors. `/health` is answered by Django and checks PostgreSQL, RabbitMQ, Redis and memcached. The NLB's HTTPS health check of the ALB (incoming email) uses it too
+* Zulip is now configured to trust the load balancers in front of it (`[loadbalancer] ips` in `/etc/zulip/zulip.conf`, set to the VPC CIDR at boot), as [Zulip's reverse-proxy docs](https://zulip.readthedocs.io/en/latest/production/reverse-proxies.html) require. This is what lets the ALB reach `/health`, and Zulip now sees and logs the real client IP (from `X-Forwarded-For`) instead of the ALB's, which also makes per-IP rate limiting apply per client. User data now edits the AMI's `zulip.conf` instead of replacing it, and runs `zulip-puppet-apply` to apply it
+* The CloudFormation creation signal is now sent only after `/health` returns 200 and the home page renders
+  * **Upgrading an existing stack:** the update switches the health check to `/health` before the old instance is replaced, and the old instance (built before this change) can't answer it, so it goes unhealthy about a minute into the update. With no healthy target, the ALB sends requests to every registered instance, including the new one that is still starting. In our test, some requests returned 502 for about a minute, until the new instance came up. This happens only on the update to this version; from then on, a replacement instance only takes traffic once Zulip is up
+
 # 3.0.0
 
 * Upgrade Zulip from 12.7 to 13.5 (a new major version; see the [Zulip 13.0 release notes](https://zulip.readthedocs.io/en/latest/overview/changelog.html#zulip-server-13-0))

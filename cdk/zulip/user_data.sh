@@ -72,14 +72,19 @@ ZULIP_ORG_KEY=$(cat /opt/oe/patterns/instance.json | jq -r .zulip_org_key)
 
 # zulip.conf and settings.py hold no secrets; Zulip's Puppet manifest makes them 0644
 umask 022
-cat <<EOF > /etc/zulip/zulip.conf
-[machine]
-puppet_classes = zulip::profile::app_frontend
-deploy_type = production
-
-[postgresql]
-missing_dictionaries = true
-EOF
+# Edit the zulip.conf the AMI was installed with rather than replacing it:
+# zulip-puppet-apply runs below, and it must keep the AMI's puppet_classes
+# (app_frontend, local_mailserver, process_fts_updates) and PostgreSQL version.
+crudini --set /etc/zulip/zulip.conf postgresql missing_dictionaries true
+# The ALB (and, with incoming email, the NLB health-checking it) reaches
+# nginx from private addresses in this VPC. Listing the VPC CIDR(s) as
+# Zulip's load balancers lets Zulip's /health endpoint answer them (nginx
+# otherwise only allows 127.0.0.1) and makes Zulip trust their
+# X-Forwarded-For/-Proto headers, as Zulip's reverse-proxy docs require.
+IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+MAC=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/mac)
+VPC_CIDRS=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" "http://169.254.169.254/latest/meta-data/network/interfaces/macs/$MAC/vpc-ipv4-cidr-blocks" | paste -sd, -)
+crudini --set /etc/zulip/zulip.conf loadbalancer ips "$VPC_CIDRS"
 
 cp /etc/zulip/settings.py /etc/zulip/settings.py.orig
 cat <<EOF > /etc/zulip/settings.py
@@ -219,15 +224,20 @@ umask 022
 # AMI-baked key.
 /usr/sbin/make-ssl-cert generate-default-snakeoil --force-overwrite
 
-sed -i "/ssl_certificate_key/a\    location /elb-check { access_log off; return 200 'ok'; add_header Content-Type text/plain; }" /etc/nginx/sites-available/zulip-enterprise
-service nginx restart
-
 su zulip -c '/home/zulip/deployments/current/scripts/setup/initialize-database'
+
+# Apply the zulip.conf changes above (Zulip's nginx /health access list,
+# trusted proxies); this also (re)starts nginx and supervisor.
+/home/zulip/deployments/current/scripts/zulip-puppet-apply -f
+success=$?
 
 # turn on supervisor
 systemctl enable supervisor
 systemctl start supervisor
-success=$?
+if [ "$success" -eq 0 ]; then
+  systemctl is-active --quiet supervisor
+  success=$?
+fi
 
 HOST_ENTRY="${Hostname}"
 # this is needed if service isn't publicly available
@@ -235,47 +245,49 @@ if ! grep -q "127.0.0.1.*$HOST_ENTRY" /etc/hosts; then
     sed -i "/127.0.0.1/s/$/ $HOST_ENTRY/" /etc/hosts
 fi
 
+# Signal CloudFormation only once Zulip itself serves: /health (the ALB's
+# health check) goes through nginx to Django and checks PostgreSQL,
+# RabbitMQ, Redis and memcached; the home page must also render, by
+# redirecting to /login/ or, before the first organization exists, with
+# Zulip's own "No organization found" page.
+HEALTH_URL="https://127.0.0.1/health"
 URL="https://${Hostname}"
 TIMEOUT=15
-MAX_RETRIES=20
+MAX_RETRIES=40
 
 if [ "$success" -eq 0 ]; then
+  success=1
   for ((i=1; i<=MAX_RETRIES; i++)); do
-    # Capture headers, body, and status code in one request
-    RESPONSE=$(curl -s --insecure --max-time "$TIMEOUT" -D - -w "||%{http_code}" "$URL")
-    HTTP_CODE="${!RESPONSE##*||}"
-    HTTP_DATA="${!RESPONSE%||*}"  # includes headers + body
+    HEALTH_CODE=$(curl -s --insecure --max-time "$TIMEOUT" -o /dev/null -w "%{http_code}" "$HEALTH_URL")
+    if [ "$HEALTH_CODE" = "200" ]; then
+      # Capture headers, body, and status code in one request
+      RESPONSE=$(curl -s --insecure --max-time "$TIMEOUT" -D - -w "||%{http_code}" "$URL")
+      HTTP_CODE="${!RESPONSE##*||}"
+      HTTP_DATA="${!RESPONSE%||*}"  # includes headers + body
 
-    if [ "$HTTP_CODE" -eq 200 ]; then
-      echo "Successfully reached $URL with 200 OK"
-      success=0
-      break
-    elif [ "$HTTP_CODE" -eq 302 ]; then
-      # Check for 'Location: /login/'
-      if echo "$HTTP_DATA" | grep -q -i "Location: .*\/login\/"; then
-        echo "Got 302 redirect to /login/; treating as success."
+      if [ "$HTTP_CODE" = "200" ]; then
+        echo "Zulip is healthy and $URL returned 200 OK"
         success=0
-        break
-      fi
-    elif [ "$HTTP_CODE" -eq 404 ]; then
-      if echo "$HTTP_DATA" | grep -q "No organization found"; then
-        echo "Got 404 but found 'No organization found'; treating as success."
+      elif [ "$HTTP_CODE" = "302" ] && echo "$HTTP_DATA" | grep -q -i "Location: .*\/login\/"; then
+        echo "Zulip is healthy and $URL redirects to /login/"
         success=0
-        break
+      elif [ "$HTTP_CODE" = "404" ] && echo "$HTTP_DATA" | grep -q "No organization found"; then
+        echo "Zulip is healthy and $URL shows 'No organization found'"
+        success=0
       fi
+      [ "$success" -eq 0 ] && break
     fi
 
-    echo "Attempt $i/$MAX_RETRIES failed with HTTP code $HTTP_CODE... retrying in $TIMEOUT seconds..."
+    echo "Attempt $i/$MAX_RETRIES: /health returned $HEALTH_CODE, $URL returned ${!HTTP_CODE:-not checked}; retrying in $TIMEOUT seconds..."
+    HTTP_CODE=""
     sleep "$TIMEOUT"
   done
 
-  if [ "$i" -gt "$MAX_RETRIES" ]; then
-    echo "Failed to reach $URL with a valid response after $MAX_RETRIES attempts."
-    success=1
+  if [ "$success" -ne 0 ]; then
+    echo "Zulip did not become healthy after $MAX_RETRIES attempts."
   fi
 else
-  echo "Service failed to start. Skipping URL checks."
-  success=1
+  echo "zulip-puppet-apply or supervisor failed. Skipping health checks."
 fi
 
 cfn-signal --exit-code $success --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}

@@ -253,7 +253,10 @@ class ZulipStack(Stack):
             self,
             "Alb",
             asg=asg,
-            health_check_path = "/elb-check",
+            # Zulip's own health endpoint: served by Django, it checks PostgreSQL,
+            # RabbitMQ, Redis and memcached (zerver/views/health.py). nginx only
+            # answers it for zulip.conf's [loadbalancer] ips (set in user data).
+            health_check_path = "/health",
             vpc=vpc
         )
 
@@ -332,7 +335,7 @@ class ZulipStack(Stack):
             self,
             "NlbHttpsTargetGroup",
             # the ALB listener on 443 is HTTPS; the default (HTTP) check could never pass
-            health_check_path="/elb-check",
+            health_check_path="/health",
             health_check_protocol="HTTPS",
             port=443,
             protocol="TCP",
