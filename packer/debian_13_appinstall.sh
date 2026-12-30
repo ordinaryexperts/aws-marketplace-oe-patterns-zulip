@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # aws-marketplace-utilities release with the shared pre/postinstall scripts
-SCRIPT_VERSION=1.13.0
+SCRIPT_VERSION=1.15.0
 SCRIPT_PREINSTALL=debian_13_preinstall.sh
 SCRIPT_POSTINSTALL=debian_13_postinstall.sh
 

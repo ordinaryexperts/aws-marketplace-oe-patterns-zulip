@@ -161,3 +161,11 @@ def test_cfn_signal_waits_for_zulip_health(template):
     # success is reset before the loop so a timeout fails the signal
     loop = body[body.index("HEALTH_URL="):signal]
     assert "success=1" in loop
+
+
+def test_ami_parameter_is_versioned_for_this_release(template):
+    # A new parameter name per release makes CloudFormation apply the new
+    # AMI on stack update instead of reusing the previous version's value.
+    params = template.to_json()["Parameters"]
+    assert "AsgAmiIdv310" in params
+    assert not [p for p in params if p.startswith("AsgAmiIdv") and p != "AsgAmiIdv310"]
