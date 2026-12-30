@@ -32,6 +32,9 @@ from oe_patterns_cdk_common.vpc import Vpc
 AMI_ID="ami-05a8247304d7c8c48" # ordinary-experts-patterns-zulip-3.1.0-20261230-0231
 NEXT_RELEASE_PREFIX="v310"
 
+# answered by the ALB itself (fixed response) for the NLB's health check
+NLB_HEALTH_CHECK_PATH = "/oe-patterns-nlb-health-check"
+
 if 'TEMPLATE_VERSION' in os.environ:
     template_version = os.environ['TEMPLATE_VERSION']
 else:
@@ -331,11 +334,44 @@ class ZulipStack(Stack):
         )
         nlb_http_listener.cfn_options.condition = enable_incoming_email_condition
 
+        # The NLB has one target, the ALB, so its health check must say whether
+        # the ALB is up, not whether a Zulip instance behind it is: a check that
+        # the ALB forwards to Zulip (e.g. /health) marks the ALB unhealthy as
+        # soon as its instances are, and the NLB then stops forwarding web
+        # traffic altogether, while the ALB (failing open) could still serve.
+        # The ALB answers this path itself; Zulip's /health stays on the ALB's
+        # own target group.
+        nlb_health_check_rule = aws_elasticloadbalancingv2.CfnListenerRule(
+            self,
+            "NlbHealthCheckListenerRule",
+            actions=[
+                aws_elasticloadbalancingv2.CfnListenerRule.ActionProperty(
+                    type="fixed-response",
+                    fixed_response_config=aws_elasticloadbalancingv2.CfnListenerRule.FixedResponseConfigProperty(
+                        status_code="200",
+                        content_type="text/plain",
+                        message_body="OK"
+                    )
+                )
+            ],
+            conditions=[
+                aws_elasticloadbalancingv2.CfnListenerRule.RuleConditionProperty(
+                    field="path-pattern",
+                    path_pattern_config=aws_elasticloadbalancingv2.CfnListenerRule.PathPatternConfigProperty(
+                        values=[NLB_HEALTH_CHECK_PATH]
+                    )
+                )
+            ],
+            listener_arn=alb.https_listener.ref,
+            priority=1
+        )
+        nlb_health_check_rule.cfn_options.condition = enable_incoming_email_condition
+
         nlb_https_target_group = aws_elasticloadbalancingv2.CfnTargetGroup(
             self,
             "NlbHttpsTargetGroup",
             # the ALB listener on 443 is HTTPS; the default (HTTP) check could never pass
-            health_check_path="/health",
+            health_check_path=NLB_HEALTH_CHECK_PATH,
             health_check_protocol="HTTPS",
             port=443,
             protocol="TCP",
@@ -346,6 +382,8 @@ class ZulipStack(Stack):
             vpc_id=vpc.id()
         )
         nlb_https_target_group.cfn_options.condition = enable_incoming_email_condition
+        # on a stack update, the path must be answered before the NLB checks it
+        nlb_https_target_group.add_dependency(nlb_health_check_rule)
 
         nlb_https_listener = aws_elasticloadbalancingv2.CfnListener(
             self,
