@@ -161,3 +161,15 @@ def test_cfn_signal_waits_for_zulip_health(template):
     # success is reset before the loop so a timeout fails the signal
     loop = body[body.index("HEALTH_URL="):signal]
     assert "success=1" in loop
+
+
+def test_user_data_fits_the_ec2_16_kib_limit(template):
+    # EC2 rejects user data over 16384 bytes, raw before base64 (the launch
+    # template fails with InvalidUserData.Malformed). Estimate the rendered size
+    # with 60 characters per substitution and keep a margin for long stack
+    # names, hostnames and optional parameters (Sentry DSN, Giphy key). develop
+    # before the user data error-handling change estimated 17391 bytes this way.
+    import re
+    body = _launch_template_user_data_body(template)
+    rendered = re.sub(r"\$\{[^}!]*\}", "x" * 60, body).replace("${!", "${")
+    assert len(rendered.encode()) <= 16384 - 512

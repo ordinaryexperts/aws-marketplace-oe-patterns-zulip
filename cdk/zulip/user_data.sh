@@ -1,10 +1,17 @@
 #!/bin/bash
 
-# aws cloudwatch
-sed -i 's/ASG_APP_LOG_GROUP_PLACEHOLDER/${AsgAppLogGroup}/g' /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
-sed -i 's/ASG_SYSTEM_LOG_GROUP_PLACEHOLDER/${AsgSystemLogGroup}/g' /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
-systemctl enable amazon-cloudwatch-agent
-systemctl start amazon-cloudwatch-agent
+# fail MSG: signal CloudFormation FAILURE and stop instead of running a broken instance
+fail() { echo "ERROR: $1"; cfn-signal --exit-code 1 --stack ${AWS::StackName} --resource Asg --region ${AWS::Region}; exit 1; }
+# need_keys FILE KEY...: fail unless the JSON in FILE has a value for each KEY (a failed
+# fetch leaves FILE empty, and jq -r turns a missing key into "null")
+need_keys() {
+    local f=$1; shift
+    jq -e '. as $o | all($ARGS.positional[]; (($o[.] // "") | tostring) != "")' "$f" --args "$@" >/dev/null \
+        || fail "$f has no value for one of: $*"
+}
+
+# (the CloudWatch agent is set up and started by oe-patterns-cdk-common's
+# script_cloudwatch_start.sh, which the Asg construct puts before this script)
 
 # reprovision if access key is rotated
 # access key serial: ${SesInstanceUserAccessKeySerial}
@@ -26,6 +33,7 @@ aws ssm get-parameter \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/secret.json
+need_keys /opt/oe/patterns/secret.json username password
 
 DB_PASSWORD=$(cat /opt/oe/patterns/secret.json | jq -r .password)
 DB_USERNAME=$(cat /opt/oe/patterns/secret.json | jq -r .username)
@@ -40,6 +48,7 @@ aws ssm get-parameter \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/rabbitmq_secret.json
+need_keys /opt/oe/patterns/rabbitmq_secret.json username password
 
 RABBITMQ_PASSWORD=$(cat /opt/oe/patterns/rabbitmq_secret.json | jq -r .password)
 RABBITMQ_USERNAME=$(cat /opt/oe/patterns/rabbitmq_secret.json | jq -r .username)
@@ -52,13 +61,15 @@ RABBITMQ_HOST=$(aws mq describe-broker --broker-id "$RABBITMQ_ID" --region ${AWS
 # Redis endpoint lookup (exports REDIS_HOST / REDIS_PORT); replaced at synth time
 # REDIS_ENDPOINT_WAIT
 
-/root/check-secrets.py ${AWS::Region} ${InstanceSecretName}
+/root/check-secrets.py ${AWS::Region} ${InstanceSecretName} || fail "check-secrets.py could not generate the instance secrets"
 
 aws ssm get-parameter \
     --name "/aws/reference/secretsmanager/${InstanceSecretName}" \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/instance.json
+need_keys /opt/oe/patterns/instance.json access_key_id avatar_salt camo_key secret_access_key \
+    secret_key shared_secret smtp_password zulip_org_id zulip_org_key
 
 ACCESS_KEY_ID=$(cat /opt/oe/patterns/instance.json | jq -r .access_key_id)
 AVATAR_SALT=$(cat /opt/oe/patterns/instance.json | jq -r .avatar_salt)
@@ -116,43 +127,21 @@ REMOTE_POSTGRES_HOST = "${DbCluster.Endpoint.Address}"
 RABBITMQ_HOST = "$RABBITMQ_HOST"
 RABBITMQ_PORT = 5671
 RABBITMQ_USE_TLS = True
-## To use another RabbitMQ user than the default "zulip", set RABBITMQ_USERNAME here.
 RABBITMQ_USERNAME = "$RABBITMQ_USERNAME"
 
 REDIS_HOST = "$REDIS_HOST"
 REDIS_PORT = $REDIS_PORT
 
 MEMCACHED_LOCATION = "127.0.0.1:11211"
-## To authenticate to memcached, set memcached_password in zulip-secrets.conf,
-## and optionally change the default username "zulip@localhost" here.
-# MEMCACHED_USERNAME = "zulip@localhost"
 
-## Controls whether session cookies expire when the browser closes
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False
-
-## Session cookie expiry in seconds after the last page load
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 2  # 2 weeks
-
-## Controls whether or not Zulip will parse links starting with
-## "file:///" as a hyperlink (useful if you have e.g. an NFS share).
 ENABLE_FILE_LINKS = False
 
-## By default, files uploaded by users and profile pictures are stored
-## directly on the Zulip server.  You can configure files being instead
-## stored in Amazon S3 or another scalable data store here.  See docs at:
-##
-##   https://zulip.readthedocs.io/en/latest/production/upload-backends.html
-##
-## If you change LOCAL_UPLOADS_DIR to a different path, you will also
-## need to manually edit Zulip's nginx configuration to use the new
-## path.  For that reason, we recommend replacing /home/zulip/uploads
-## with a symlink instead of changing LOCAL_UPLOADS_DIR.
-# LOCAL_UPLOADS_DIR = "/home/zulip/uploads"
+# https://zulip.readthedocs.io/en/latest/production/upload-backends.html
 S3_AUTH_UPLOADS_BUCKET = "${AssetsBucketName}"
 S3_AVATAR_BUCKET = "${AvatarsBucketName}"
 S3_REGION = "${AWS::Region}"
-# S3_ENDPOINT_URL = None
-# S3_SKIP_PROXY = True
 
 MAX_FILE_UPLOAD_SIZE = 25
 NAME_CHANGES_DISABLED = False
@@ -163,9 +152,7 @@ ENABLE_GRAVATAR = True
 # PUSH_NOTIFICATION_BOUNCER_URL = ""
 # SENTRY_DSN = ""
 
-## The default CAMO_URI of "/external_content/" is served by the camo
-## setup in the default Zulip nginx configuration.  Setting CAMO_URI
-## to "" will disable the Camo integration.
+# "" disables Zulip's Camo image proxy
 CAMO_URI = ""
 
 ## Stack updates replace the instance: the new instance runs the database
