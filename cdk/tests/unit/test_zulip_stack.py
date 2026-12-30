@@ -209,3 +209,49 @@ def test_ami_parameter_is_versioned_for_this_release(template):
     params = template.to_json()["Parameters"]
     assert "AsgAmiIdv310" in params
     assert not [p for p in params if p.startswith("AsgAmiIdv") and p != "AsgAmiIdv310"]
+
+
+# Longest value each user-data substitution can take: AWS and DNS limits,
+# CloudFormation's generated names for a 128-character stack name, and
+# generous lengths for free-form parameters.
+_REGION, _STACK, _ACCOUNT = 14, 128, 12
+_SECRET_ARN = len("arn:aws:secretsmanager:") + _REGION + 1 + _ACCOUNT + len(":secret:") + 200 + len("-XXXXXX")
+_USER_DATA_MAX_LENGTHS = {
+    "AWS::Region": _REGION,
+    "AWS::StackName": _STACK,
+    "AdminEmail": 254,
+    "AsgAppLogGroup": _STACK + len("-AsgAppLogGroup-") + 12,
+    "AsgSystemLogGroup": _STACK + len("-AsgSystemLogGroup-") + 12,
+    "AsgReprovisionString": 64,
+    "AssetsBucketName": 63,
+    "AvatarsBucketName": 63,
+    "DbCluster.Endpoint.Address": 63 + len(".cluster-") + 12 + 1 + _REGION + len(".rds.amazonaws.com"),
+    "DbSecretArn": _SECRET_ARN,
+    "RabbitMQSecretArn": _SECRET_ARN,
+    "RabbitMQBroker.Arn": len("arn:aws:mq:") + _REGION + 1 + _ACCOUNT + len(":broker:") + 50 + len(":b-") + 36,
+    "RedisCluster": 40,
+    "EnableIncomingEmail": 5,
+    "EnableMobilePushNotifications": 5,
+    "GiphyApiKey": 64,
+    "SentryDsn": 200,
+    "HostedZoneName": 253,
+    "Hostname": 253,
+    "InstanceSecretName": _STACK + len("/instance/credentials"),
+    "SesInstanceUserAccessKeySerial": 10,
+}
+
+
+def test_user_data_fits_the_ec2_16_kib_limit_in_the_worst_case(template):
+    # EC2 rejects user data over 16384 bytes, counted after CloudFormation's
+    # substitutions and before base64, so a stack with a long name, hostname or
+    # Sentry DSN would fail to create its launch template. Fill every
+    # substitution with its longest value; repeating a long one (instead of
+    # setting a shell variable once) is what pushes the size over.
+    import re
+    body = _launch_template_user_data_body(template)
+    names = re.findall(r"\$\{([^}!]*)\}", body)
+    unknown = sorted(set(names) - set(_USER_DATA_MAX_LENGTHS))
+    assert not unknown, f"add the longest value of {unknown} to _USER_DATA_MAX_LENGTHS"
+    literal = re.sub(r"\$\{[^}!]*\}", "", body).replace("${!", "${")
+    worst = len(literal.encode()) + sum(_USER_DATA_MAX_LENGTHS[n] for n in names)
+    assert worst <= 16384, f"worst-case user data is {worst} bytes"
