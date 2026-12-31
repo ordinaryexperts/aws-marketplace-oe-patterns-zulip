@@ -84,7 +84,47 @@ def test_nlb_https_target_group_health_checks_alb_over_https(template):
     ]
     assert len(nlb_https) == 1
     assert nlb_https[0].get("HealthCheckProtocol") == "HTTPS"
-    assert nlb_https[0].get("HealthCheckPath") == "/health"
+    assert nlb_https[0].get("HealthCheckPath") == "/oe-patterns-nlb-health-check"
+
+
+def _nlb_health_check_rule(t):
+    rules = t.find_resources("AWS::ElasticLoadBalancingV2::ListenerRule")
+    return rules["NlbHealthCheckListenerRule"]
+
+
+def test_nlb_health_check_is_answered_by_the_alb_itself(template):
+    # The NLB's only web target is the ALB. When its health check went through
+    # the ALB to Zulip's /health, the NLB marked the ALB unhealthy whenever the
+    # instances were (e.g. while the ASG replaced the instance on update) and
+    # stopped forwarding: every request timed out, although the ALB (failing
+    # open) could still have served. The check must measure the ALB, so the
+    # HTTPS listener answers the NLB's path with a fixed 200.
+    rule = _nlb_health_check_rule(template)
+    props = rule["Properties"]
+    assert props["ListenerArn"] == {"Ref": "AlbHttpsListener"}
+    assert props["Actions"] == [{
+        "Type": "fixed-response",
+        "FixedResponseConfig": {"StatusCode": "200", "ContentType": "text/plain", "MessageBody": "OK"},
+    }]
+    assert props["Conditions"] == [{
+        "Field": "path-pattern",
+        "PathPatternConfig": {"Values": ["/oe-patterns-nlb-health-check"]},
+    }]
+    # like the NLB it serves, it only exists with incoming email
+    assert rule["Condition"] == "EnableIncomingEmailCondition"
+    # on update, the rule exists before the NLB starts checking its path
+    tg = template.find_resources("AWS::ElasticLoadBalancingV2::TargetGroup")["NlbHttpsTargetGroup"]
+    assert "NlbHealthCheckListenerRule" in tg["DependsOn"]
+
+
+def test_nlb_http_target_group_does_not_check_zulip(template):
+    # The ALB's port 80 listener only redirects to HTTPS, so the NLB's
+    # default HTTP check on port 80 is answered by the ALB, not by Zulip.
+    tg = template.find_resources("AWS::ElasticLoadBalancingV2::TargetGroup")["NlbHttpTargetGroup"]["Properties"]
+    assert tg["Port"] == 80 and tg["TargetType"] == "alb"
+    assert tg.get("HealthCheckProtocol", "HTTP") == "HTTP"
+    listener = template.find_resources("AWS::ElasticLoadBalancingV2::Listener")["AlbHttpListener"]["Properties"]
+    assert [a["Type"] for a in listener["DefaultActions"]] == ["redirect"]
 
 
 def test_settings_build_indexes_concurrently(template):
@@ -161,3 +201,57 @@ def test_cfn_signal_waits_for_zulip_health(template):
     # success is reset before the loop so a timeout fails the signal
     loop = body[body.index("HEALTH_URL="):signal]
     assert "success=1" in loop
+
+
+def test_ami_parameter_is_versioned_for_this_release(template):
+    # A new parameter name per release makes CloudFormation apply the new
+    # AMI on stack update instead of reusing the previous version's value.
+    params = template.to_json()["Parameters"]
+    assert "AsgAmiIdv310" in params
+    assert not [p for p in params if p.startswith("AsgAmiIdv") and p != "AsgAmiIdv310"]
+
+
+# Longest value each user-data substitution can take: AWS and DNS limits,
+# CloudFormation's generated names for a 128-character stack name, and
+# generous lengths for free-form parameters.
+_REGION, _STACK, _ACCOUNT = 14, 128, 12
+_SECRET_ARN = len("arn:aws:secretsmanager:") + _REGION + 1 + _ACCOUNT + len(":secret:") + 200 + len("-XXXXXX")
+_USER_DATA_MAX_LENGTHS = {
+    "AWS::Region": _REGION,
+    "AWS::StackName": _STACK,
+    "AdminEmail": 254,
+    "AsgAppLogGroup": _STACK + len("-AsgAppLogGroup-") + 12,
+    "AsgSystemLogGroup": _STACK + len("-AsgSystemLogGroup-") + 12,
+    "AsgReprovisionString": 64,
+    "AssetsBucketName": 63,
+    "AvatarsBucketName": 63,
+    "DbCluster.Endpoint.Address": 63 + len(".cluster-") + 12 + 1 + _REGION + len(".rds.amazonaws.com"),
+    "DbSecretArn": _SECRET_ARN,
+    "RabbitMQSecretArn": _SECRET_ARN,
+    "RabbitMQBroker.Arn": len("arn:aws:mq:") + _REGION + 1 + _ACCOUNT + len(":broker:") + 50 + len(":b-") + 36,
+    "RedisCluster": 40,
+    "EnableIncomingEmail": 5,
+    "EnableMobilePushNotifications": 5,
+    "GiphyApiKey": 64,
+    "SentryDsn": 200,
+    "HostedZoneName": 253,
+    "Hostname": 253,
+    "InstanceSecretName": _STACK + len("/instance/credentials"),
+    "SesInstanceUserAccessKeySerial": 10,
+}
+
+
+def test_user_data_fits_the_ec2_16_kib_limit_in_the_worst_case(template):
+    # EC2 rejects user data over 16384 bytes, counted after CloudFormation's
+    # substitutions and before base64, so a stack with a long name, hostname or
+    # Sentry DSN would fail to create its launch template. Fill every
+    # substitution with its longest value; repeating a long one (instead of
+    # setting a shell variable once) is what pushes the size over.
+    import re
+    body = _launch_template_user_data_body(template)
+    names = re.findall(r"\$\{([^}!]*)\}", body)
+    unknown = sorted(set(names) - set(_USER_DATA_MAX_LENGTHS))
+    assert not unknown, f"add the longest value of {unknown} to _USER_DATA_MAX_LENGTHS"
+    literal = re.sub(r"\$\{[^}!]*\}", "", body).replace("${!", "${")
+    worst = len(literal.encode()) + sum(_USER_DATA_MAX_LENGTHS[n] for n in names)
+    assert worst <= 16384, f"worst-case user data is {worst} bytes"

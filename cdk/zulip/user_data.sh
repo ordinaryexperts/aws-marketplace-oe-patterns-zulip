@@ -1,10 +1,7 @@
 #!/bin/bash
 
-# aws cloudwatch
-sed -i 's/ASG_APP_LOG_GROUP_PLACEHOLDER/${AsgAppLogGroup}/g' /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
-sed -i 's/ASG_SYSTEM_LOG_GROUP_PLACEHOLDER/${AsgSystemLogGroup}/g' /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
-systemctl enable amazon-cloudwatch-agent
-systemctl start amazon-cloudwatch-agent
+# (the CloudWatch agent is set up and started by oe-patterns-cdk-common's
+# script_cloudwatch_start.sh, which the Asg construct puts before this script)
 
 # reprovision if access key is rotated
 # access key serial: ${SesInstanceUserAccessKeySerial}
@@ -14,6 +11,11 @@ systemctl start amazon-cloudwatch-agent
 umask 077
 mkdir -p /opt/oe/patterns
 chmod 700 /opt/oe/patterns
+
+# substitute each value once: EC2's 16 KiB user data limit counts them all
+ZULIP_HOSTNAME="${Hostname}"
+DB_HOST="${DbCluster.Endpoint.Address}"
+INSTANCE_SECRET_NAME="${InstanceSecretName}"
 
 # secretsmanager
 SECRET_ARN="${DbSecretArn}"
@@ -52,10 +54,10 @@ RABBITMQ_HOST=$(aws mq describe-broker --broker-id "$RABBITMQ_ID" --region ${AWS
 # Redis endpoint lookup (exports REDIS_HOST / REDIS_PORT); replaced at synth time
 # REDIS_ENDPOINT_WAIT
 
-/root/check-secrets.py ${AWS::Region} ${InstanceSecretName}
+/root/check-secrets.py ${AWS::Region} "$INSTANCE_SECRET_NAME"
 
 aws ssm get-parameter \
-    --name "/aws/reference/secretsmanager/${InstanceSecretName}" \
+    --name "/aws/reference/secretsmanager/$INSTANCE_SECRET_NAME" \
     --with-decryption \
     --query Parameter.Value \
 | jq -r . > /opt/oe/patterns/instance.json
@@ -93,7 +95,7 @@ from typing import Any, Dict, Tuple
 from .config import get_secret
 
 ZULIP_ADMINISTRATOR = "zulip@${HostedZoneName}"
-EXTERNAL_HOST = "${Hostname}"
+EXTERNAL_HOST = "$ZULIP_HOSTNAME"
 ALLOWED_HOSTS = ["*"]
 
 EMAIL_HOST = "email-smtp.${AWS::Region}.amazonaws.com"
@@ -111,48 +113,26 @@ AUTHENTICATION_BACKENDS: Tuple[str, ...] = (
     "zproject.backends.EmailAuthBackend",  # Email and password; just requires SMTP setup
 )
 
-REMOTE_POSTGRES_HOST = "${DbCluster.Endpoint.Address}"
+REMOTE_POSTGRES_HOST = "$DB_HOST"
 
 RABBITMQ_HOST = "$RABBITMQ_HOST"
 RABBITMQ_PORT = 5671
 RABBITMQ_USE_TLS = True
-## To use another RabbitMQ user than the default "zulip", set RABBITMQ_USERNAME here.
 RABBITMQ_USERNAME = "$RABBITMQ_USERNAME"
 
 REDIS_HOST = "$REDIS_HOST"
 REDIS_PORT = $REDIS_PORT
 
 MEMCACHED_LOCATION = "127.0.0.1:11211"
-## To authenticate to memcached, set memcached_password in zulip-secrets.conf,
-## and optionally change the default username "zulip@localhost" here.
-# MEMCACHED_USERNAME = "zulip@localhost"
 
-## Controls whether session cookies expire when the browser closes
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False
-
-## Session cookie expiry in seconds after the last page load
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7 * 2  # 2 weeks
-
-## Controls whether or not Zulip will parse links starting with
-## "file:///" as a hyperlink (useful if you have e.g. an NFS share).
 ENABLE_FILE_LINKS = False
 
-## By default, files uploaded by users and profile pictures are stored
-## directly on the Zulip server.  You can configure files being instead
-## stored in Amazon S3 or another scalable data store here.  See docs at:
-##
-##   https://zulip.readthedocs.io/en/latest/production/upload-backends.html
-##
-## If you change LOCAL_UPLOADS_DIR to a different path, you will also
-## need to manually edit Zulip's nginx configuration to use the new
-## path.  For that reason, we recommend replacing /home/zulip/uploads
-## with a symlink instead of changing LOCAL_UPLOADS_DIR.
-# LOCAL_UPLOADS_DIR = "/home/zulip/uploads"
+# https://zulip.readthedocs.io/en/latest/production/upload-backends.html
 S3_AUTH_UPLOADS_BUCKET = "${AssetsBucketName}"
 S3_AVATAR_BUCKET = "${AvatarsBucketName}"
 S3_REGION = "${AWS::Region}"
-# S3_ENDPOINT_URL = None
-# S3_SKIP_PROXY = True
 
 MAX_FILE_UPLOAD_SIZE = 25
 NAME_CHANGES_DISABLED = False
@@ -163,9 +143,7 @@ ENABLE_GRAVATAR = True
 # PUSH_NOTIFICATION_BOUNCER_URL = ""
 # SENTRY_DSN = ""
 
-## The default CAMO_URI of "/external_content/" is served by the camo
-## setup in the default Zulip nginx configuration.  Setting CAMO_URI
-## to "" will disable the Camo integration.
+# "" disables Zulip's Camo image proxy
 CAMO_URI = ""
 
 ## Stack updates replace the instance: the new instance runs the database
@@ -174,17 +152,20 @@ CAMO_URI = ""
 ## index rebuilds) don't lock tables the running server writes to.
 MIGRATIONS_ADD_REMOVE_INDEXES_CONCURRENTLY = True
 EOF
-if [ -n "${AdminEmail}" ]; then
-    sed -i 's|ZULIP_ADMINISTRATOR = .*|ZULIP_ADMINISTRATOR = "${AdminEmail}"|' /etc/zulip/settings.py
+ADMIN_EMAIL="${AdminEmail}"
+GIPHY_API_KEY="${GiphyApiKey}"
+SENTRY_DSN="${SentryDsn}"
+if [ -n "$ADMIN_EMAIL" ]; then
+    sed -i "s|ZULIP_ADMINISTRATOR = .*|ZULIP_ADMINISTRATOR = \"$ADMIN_EMAIL\"|" /etc/zulip/settings.py
 fi
-if [ -n "${GiphyApiKey}" ]; then
-    sed -i 's|# GIPHY_API_KEY = .*|GIPHY_API_KEY = "${GiphyApiKey}"|' /etc/zulip/settings.py
+if [ -n "$GIPHY_API_KEY" ]; then
+    sed -i "s|# GIPHY_API_KEY = .*|GIPHY_API_KEY = \"$GIPHY_API_KEY\"|" /etc/zulip/settings.py
 fi
-if [ -n "${SentryDsn}" ]; then
-    sed -i 's|# SENTRY_DSN = .*|SENTRY_DSN = "${SentryDsn}"|' /etc/zulip/settings.py
+if [ -n "$SENTRY_DSN" ]; then
+    sed -i "s|# SENTRY_DSN = .*|SENTRY_DSN = \"$SENTRY_DSN\"|" /etc/zulip/settings.py
 fi
 if [ "${EnableIncomingEmail}" == "true" ]; then
-    sed -i 's|EMAIL_GATEWAY_PATTERN = .*|EMAIL_GATEWAY_PATTERN = "%s@${Hostname}"|' /etc/zulip/settings.py
+    sed -i "s|EMAIL_GATEWAY_PATTERN = .*|EMAIL_GATEWAY_PATTERN = \"%s@$ZULIP_HOSTNAME\"|" /etc/zulip/settings.py
 fi
 if [ "${EnableMobilePushNotifications}" == "true" ]; then
     sed -i 's|# PUSH_NOTIFICATION_BOUNCER_URL = .*|PUSH_NOTIFICATION_BOUNCER_URL = "https://push.zulipchat.com"|' /etc/zulip/settings.py
@@ -211,9 +192,9 @@ zulip_org_id = $ZULIP_ORG_ID
 postgres_password = $DB_PASSWORD
 EOF
 
-echo "${DbCluster.Endpoint.Address}:5432:zulip:zulip:$DB_PASSWORD" > /root/.pgpass
-psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "ALTER ROLE zulip SET search_path TO zulip,public"
-psql -U zulip -h ${DbCluster.Endpoint.Address} -d zulip -c "CREATE SCHEMA IF NOT EXISTS zulip AUTHORIZATION zulip"
+echo "$DB_HOST:5432:zulip:zulip:$DB_PASSWORD" > /root/.pgpass
+psql -U zulip -h "$DB_HOST" -d zulip -c "ALTER ROLE zulip SET search_path TO zulip,public"
+psql -U zulip -h "$DB_HOST" -d zulip -c "CREATE SCHEMA IF NOT EXISTS zulip AUTHORIZATION zulip"
 rm /root/.pgpass
 umask 022
 
@@ -239,7 +220,7 @@ if [ "$success" -eq 0 ]; then
   success=$?
 fi
 
-HOST_ENTRY="${Hostname}"
+HOST_ENTRY="$ZULIP_HOSTNAME"
 # this is needed if service isn't publicly available
 if ! grep -q "127.0.0.1.*$HOST_ENTRY" /etc/hosts; then
     sed -i "/127.0.0.1/s/$/ $HOST_ENTRY/" /etc/hosts
@@ -251,7 +232,7 @@ fi
 # redirecting to /login/ or, before the first organization exists, with
 # Zulip's own "No organization found" page.
 HEALTH_URL="https://127.0.0.1/health"
-URL="https://${Hostname}"
+URL="https://$ZULIP_HOSTNAME"
 TIMEOUT=15
 MAX_RETRIES=40
 
