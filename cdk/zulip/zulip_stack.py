@@ -29,7 +29,7 @@ from oe_patterns_cdk_common.ses import Ses
 from oe_patterns_cdk_common.util import Util
 from oe_patterns_cdk_common.vpc import Vpc
 
-AMI_ID="ami-0b085c7aace804ea7" # ordinary-experts-patterns-zulip-3.0.0-20261226-0805 (dev AMI)
+AMI_ID="ami-0e3e41d2401d400f5" # ordinary-experts-patterns-zulip-3.1.0-20261230-0114 (dev AMI)
 NEXT_RELEASE_PREFIX="v310"
 
 # answered by the ALB itself (fixed response) for the NLB's health check
